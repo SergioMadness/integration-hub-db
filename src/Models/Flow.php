@@ -36,6 +36,7 @@ class Flow extends UUIDModel implements IFlow, Model
     ];
 
     protected $fillable = [
+        'owner_id',
         'name',
         'is_default',
         'is_active',
@@ -67,7 +68,20 @@ class Flow extends UUIDModel implements IFlow, Model
      */
     public function head(): ?FlowStep
     {
-        return $this->getNode(array_keys($this->data)[0] ?? '');
+        $data = $this->data ?? [];
+        $root = null;
+        foreach ($data as $id => $node) {
+            $hasPredecessor = is_array($node) ? !empty($node['prev']) : $node->getPrevId() !== '';
+            if (!$hasPredecessor) {
+                // Legacy static flows use "start" and may omit reverse links on other nodes.
+                if ($id === 'start') {
+                    return $this->getNode($id);
+                }
+                $root ??= $id;
+            }
+        }
+
+        return $this->getNode((string)($root ?? array_key_first($data)));
     }
 
     /**
@@ -78,22 +92,11 @@ class Flow extends UUIDModel implements IFlow, Model
      */
     public function getNode(string $id): ?FlowStep
     {
-        static $cache = [];
-        if (isset($cache[$id])) {
-            return $cache[$id];
-        }
-
         $data = $this->data;
         if (!isset($data[$id])) {
             return null;
         }
-        if (is_array($data[$id])) {
-            $cache[$id] = $this->makeFlowStep($data[$id]);
-        } else {
-            $cache[$id] = $data[$id];
-        }
-
-        return $cache[$id];
+        return is_array($data[$id]) ? $this->makeFlowStep($data[$id]) : $data[$id];
     }
 
     /**

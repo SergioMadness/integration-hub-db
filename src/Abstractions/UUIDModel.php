@@ -12,6 +12,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 abstract class UUIDModel extends Model
 {
+    public $incrementing = false;
+
     public function __construct(array $attributes = [])
     {
         parent::__construct($attributes);

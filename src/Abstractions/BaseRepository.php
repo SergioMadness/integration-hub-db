@@ -107,16 +107,15 @@ abstract class BaseRepository implements Repository
      */
     public function count(array $filters = []): int
     {
-        $cacheKey = $this->prepareCacheKey($filters);
-        $tags = $this->getCacheTags();
-        if (Cache::tags($tags)->has($cacheKey)) {
-            return Cache::tags($tags)->get($cacheKey);
+        if (!Cache::supportsTags()) {
+            return $this->getQuery($filters)->count();
         }
-        $query = $this->getQuery($filters);
 
-        Cache::tags($tags)->put($cacheKey, $result = $query->count(), self::DEFAULT_CACHE_TTL);
-
-        return $result;
+        return (int) Cache::tags($this->getCacheTags())->remember(
+            $this->prepareCacheKey($filters),
+            self::DEFAULT_CACHE_TTL,
+            fn () => $this->getQuery($filters)->count()
+        );
     }
 
     /**
@@ -131,6 +130,10 @@ abstract class BaseRepository implements Repository
      */
     public function get(array $filters = [], array $sort = [], ?int $limit = null, ?int $offset = null): Collection
     {
+        if (!$this->canCacheModels()) {
+            return $this->getQuery($filters, $sort, $limit, $offset)->get();
+        }
+
         $tags = $this->getCacheTags();
         $cacheKey = $this->prepareCacheKey([$filters, $sort, [$limit, $offset]]);
         if (Cache::tags($tags)->has($cacheKey)) {
@@ -206,9 +209,7 @@ abstract class BaseRepository implements Repository
     {
         if ($result = $model->save()) {
             static::fireEvent('save', $model);
-            $tags = $this->getCacheTags($model);
-            Cache::tags($tags)->forever($this->prepareModelCacheKey($model), $model);
-            Cache::tags($tags)->flush();
+            $this->flush($model);
         }
 
         return $result;
@@ -263,6 +264,10 @@ abstract class BaseRepository implements Repository
      */
     public function model($id): ?Model
     {
+        if (!$this->canCacheModels()) {
+            return $this->getQuery()->find($id);
+        }
+
         $model = $this->create();
         $model->id = $id;
         $cacheKey = $this->prepareModelCacheKey($model);
@@ -274,6 +279,13 @@ abstract class BaseRepository implements Repository
         Cache::tags($tags)->forever($cacheKey, $result = $this->getQuery()->find($id));
 
         return $result;
+    }
+
+    private function canCacheModels(): bool
+    {
+        // A hydrated model can contain relations and cast objects of other types.
+        $allowed = config('cache.serializable_classes');
+        return ($allowed === null || $allowed === true) && Cache::supportsTags();
     }
 
     /**
@@ -418,6 +430,9 @@ abstract class BaseRepository implements Repository
      */
     public function flush(?Model $model): void
     {
+        if (!Cache::supportsTags()) {
+            return;
+        }
         if ($model !== null) {
             Cache::forget($this->prepareModelCacheKey($model));
         }
